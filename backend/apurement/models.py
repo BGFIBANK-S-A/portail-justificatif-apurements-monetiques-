@@ -107,6 +107,8 @@ class JournalEvenement(models.Model):
     role_acteur = models.CharField(max_length=20, null=True, blank=True)
     type_action = models.CharField(max_length=50)
     description = models.TextField(null=True, blank=True)
+    ip_source = models.GenericIPAddressField(null=True, blank=True)
+    details = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "journal_evenement"

@@ -1,0 +1,64 @@
+# Reverse proxy unique : seul point d'entree public de l'application
+# (ports 80/443). Termine le TLS, sert le frontend (statique, interne),
+# relaie /api/* vers le backend Django, et restreint les routes
+# d'administration (/admin-django/* et /api/admin/*) au reseau interne /
+# VPN de la banque.
+
+server {
+    listen 80;
+    server_name _;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name _;
+
+    ssl_certificate     /etc/nginx/certs/server.crt;
+    ssl_certificate_key /etc/nginx/certs/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+
+    client_max_body_size 10M;
+
+    # --- Back-office Django (/admin-django/) et endpoints d'administration
+    # de l'API (/api/admin/*) : reseau interne / VPN uniquement. Le filtrage
+    # par regex est evalue avant les locations par prefixe (/api/), meme
+    # imbrique sous /api/. ---
+    location ~ ^/(admin-django|api/admin)/ {
+        allow 127.0.0.1;
+        allow ${ADMIN_ALLOWED_CIDR};
+        deny all;
+
+        proxy_pass http://backend:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 300s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
+    }
+
+    # --- API publique (clients authentifies par JWT) ---
+    location /api/ {
+        proxy_pass http://backend:8000/api/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 300s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
+    }
+
+    # --- Frontend : SPA statique servie en interne par le conteneur
+    # frontend (port 80 non publie). ---
+    location / {
+        proxy_pass http://frontend:80;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

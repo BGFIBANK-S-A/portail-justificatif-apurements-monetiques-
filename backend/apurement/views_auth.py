@@ -32,15 +32,19 @@ class LoginView(APIView):
 
         utilisateur = Utilisateur.objects.filter(email=email).first()
         if not utilisateur:
+            journaliser("echec_connexion", f"Tentative de connexion avec un email inconnu : {email}", request=request)
             return Response({"detail": "Email ou mot de passe incorrect."}, status=401)
 
         if utilisateur.verrouille_jusqua and utilisateur.verrouille_jusqua > timezone.now():
+            journaliser("echec_connexion", "Compte temporairement verrouille", utilisateur, request=request)
             return Response({"detail": "Compte temporairement verrouille suite a plusieurs echecs. Reessayez plus tard."}, status=423)
 
         if not utilisateur.actif:
+            journaliser("echec_connexion", "Compte inactif", utilisateur, request=request)
             return Response({"detail": "Compte inactif. Utilisez le lien recu par email pour l'activer."}, status=403)
 
         if utilisateur.suspendu:
+            journaliser("echec_connexion", "Compte suspendu", utilisateur, request=request)
             return Response({"detail": "Compte suspendu. Contactez votre agence."}, status=403)
 
         if not utilisateur.check_password(mot_de_passe):
@@ -48,12 +52,16 @@ class LoginView(APIView):
             if utilisateur.tentatives_echouees >= TENTATIVES_MAX:
                 utilisateur.verrouille_jusqua = timezone.now() + timedelta(minutes=VERROUILLAGE_MINUTES)
             utilisateur.save()
+            journaliser(
+                "echec_connexion", "Mot de passe incorrect", utilisateur, request=request,
+                details={"tentatives_echouees": utilisateur.tentatives_echouees},
+            )
             return Response({"detail": "Email ou mot de passe incorrect."}, status=401)
 
         utilisateur.tentatives_echouees = 0
         utilisateur.verrouille_jusqua = None
         utilisateur.save()
-        journaliser("connexion", f"Connexion de {utilisateur.email}", utilisateur)
+        journaliser("connexion", f"Connexion de {utilisateur.email}", utilisateur, request=request)
 
         return Response({**_jetons_pour(utilisateur), "utilisateur": UtilisateurSerializer(utilisateur).data})
 
@@ -89,7 +97,7 @@ class ActivationView(APIView):
         utilisateur.token_activation = None
         utilisateur.token_activation_expire = None
         utilisateur.save()
-        journaliser("activation_compte", f"Activation du compte {utilisateur.email}", utilisateur)
+        journaliser("activation_compte", f"Activation du compte {utilisateur.email}", utilisateur, request=request)
         return Response({**_jetons_pour(utilisateur), "utilisateur": UtilisateurSerializer(utilisateur).data})
 
 
@@ -114,7 +122,7 @@ class DemandeReinitialisationView(APIView):
             try:
                 envoyer_email(utilisateur.email, "Reinitialisation de votre mot de passe", corps)
             except Exception as e:
-                journaliser("erreur_notification", f"Echec envoi reinitialisation a {utilisateur.email} : {e}")
+                journaliser("erreur_notification", f"Echec envoi reinitialisation a {utilisateur.email} : {e}", request=request)
         return Response({"detail": "Si un compte existe pour cet email, un lien de reinitialisation a ete envoye."})
 
 
@@ -139,7 +147,7 @@ class ConfirmerReinitialisationView(APIView):
         utilisateur.tentatives_echouees = 0
         utilisateur.verrouille_jusqua = None
         utilisateur.save()
-        journaliser("reinitialisation_mot_de_passe", f"Mot de passe reinitialise pour {utilisateur.email}", utilisateur)
+        journaliser("reinitialisation_mot_de_passe", f"Mot de passe reinitialise pour {utilisateur.email}", utilisateur, request=request)
         return Response({"detail": "Mot de passe reinitialise."})
 
 
@@ -162,5 +170,5 @@ class RenvoyerActivationView(APIView):
             try:
                 envoyer_email(utilisateur.email, "Votre lien d'acces au Portail Justificatif d'Apurement", corps)
             except Exception as e:
-                journaliser("erreur_notification", f"Echec renvoi activation a {utilisateur.email} : {e}")
+                journaliser("erreur_notification", f"Echec renvoi activation a {utilisateur.email} : {e}", request=request)
         return Response({"detail": "Si un compte existe pour cet email, un lien a ete envoye."})

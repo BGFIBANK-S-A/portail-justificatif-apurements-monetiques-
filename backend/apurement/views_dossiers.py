@@ -43,7 +43,7 @@ class AnticiperVoyageView(APIView):
         dossier = Dossier.objects.create(
             reference=ref, type_dossier="voyage", statut="incomplet", montant=0.0, client=request.user,
         )
-        journaliser("creation_dossier_anticipe", f"Voyage anticipe cree : {ref}", request.user)
+        journaliser("creation_dossier_anticipe", f"Voyage anticipe cree : {ref}", request.user, request=request)
         return Response(DossierDetailSerializer(dossier).data, status=201)
 
 
@@ -95,6 +95,10 @@ class UploadDocumentView(APIView):
         recalculer_statut(dossier)
         dossier.date_mise_a_jour = timezone.now()
         dossier.save()
+        journaliser(
+            "upload_document", f"Piece '{champ}' deposee sur le dossier {dossier.reference}", request.user,
+            request=request, details={"dossier": dossier.reference, "type_document": champ, "nom_fichier": fichier.name},
+        )
 
         return Response(DossierDetailSerializer(dossier).data)
 
@@ -179,4 +183,8 @@ class VoirDocumentView(APIView):
         type_mime = mimetypes.guess_type(doc.nom_fichier)[0] or "application/octet-stream"
         reponse = HttpResponse(contenu, content_type=type_mime)
         reponse["Content-Disposition"] = f'inline; filename="{doc.nom_fichier}"'
+        journaliser(
+            "telechargement_document", f"Piece '{doc.type_document}' du dossier {doc.dossier.reference} consultee",
+            request.user, request=request, details={"dossier": doc.dossier.reference, "document_id": doc.id},
+        )
         return reponse

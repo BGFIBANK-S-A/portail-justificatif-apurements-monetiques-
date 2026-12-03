@@ -126,7 +126,7 @@ class AdminDecisionDossierView(APIView):
         if commentaire:
             dossier.commentaire_admin = commentaire
         dossier.save()
-        journaliser(f"decision_dossier_{action}", f"Dossier {dossier.reference} : {action}", request.user)
+        journaliser(f"decision_dossier_{action}", f"Dossier {dossier.reference} : {action}", request.user, request=request)
         return Response(DossierDetailSerializer(dossier).data)
 
 
@@ -150,6 +150,11 @@ class AdminDocumentDecisionView(APIView):
 
         recalculer_statut(doc.dossier)
         doc.dossier.save()
+        journaliser(
+            f"decision_document_{doc.statut}", f"Piece '{doc.type_document}' du dossier {doc.dossier.reference} : {doc.statut}",
+            request.user, request=request,
+            details={"dossier": doc.dossier.reference, "document_id": doc.id, "motif_refus": doc.motif_refus},
+        )
         return Response(DossierDetailSerializer(doc.dossier).data)
 
 
@@ -172,7 +177,7 @@ class AdminSupprimerDossierView(APIView):
             os.rmdir(repertoire)
         except OSError:
             pass
-        journaliser("suppression_dossier", f"Dossier {dossier.reference} supprime", request.user)
+        journaliser("suppression_dossier", f"Dossier {dossier.reference} supprime", request.user, request=request)
         dossier.delete()
         return Response(status=204)
 
@@ -200,7 +205,7 @@ class AdminImportFichierView(APIView):
         except Exception as e:
             return Response({"erreur": f"Erreur import : {e}"}, status=400)
 
-        journaliser("import_fichier_journalier", f"{resume.get('lignes', 0)} ligne(s) importee(s)", request.user)
+        journaliser("import_fichier_journalier", f"{resume.get('lignes', 0)} ligne(s) importee(s)", request.user, request=request)
         return Response(resume)
 
 
@@ -227,7 +232,7 @@ class AdminImportPortefeuilleView(APIView):
         except Exception as e:
             return Response({"erreur": f"Erreur import : {e}"}, status=400)
 
-        journaliser("import_portefeuille", f"{resume.get('clients_relies', 0)} client(s) relie(s)", request.user)
+        journaliser("import_portefeuille", f"{resume.get('clients_relies', 0)} client(s) relie(s)", request.user, request=request)
         return Response(resume)
 
 
@@ -261,7 +266,7 @@ class AdminUtilisateursView(APIView):
             nom=nom, prenom=prenom, email=email, password=make_password(mot_de_passe),
             actif=True, role=role, is_staff=True,
         )
-        journaliser("creation_compte_personnel", f"{role} cree : {utilisateur.email}", request.user)
+        journaliser("creation_compte_personnel", f"{role} cree : {utilisateur.email}", request.user, request=request)
         return Response(UtilisateurSerializer(utilisateur).data, status=201)
 
 
@@ -285,6 +290,11 @@ class AdminBasculerUtilisateurView(APIView):
 
         cible.actif = not cible.actif
         cible.save()
+        journaliser(
+            "activation_compte_personnel" if cible.actif else "desactivation_compte_personnel",
+            f"Compte {cible.email} ({cible.role}) {'active' if cible.actif else 'desactive'}",
+            request.user, request=request,
+        )
         return Response(UtilisateurSerializer(cible).data)
 
 
@@ -301,6 +311,10 @@ class AdminSupprimerUtilisateurView(APIView):
             return Response({"detail": "Vous ne pouvez pas supprimer votre propre compte."}, status=400)
         if cible.actif and cible.role == "admin" and _nb_admins_actifs() <= 1:
             return Response({"detail": "Impossible : il doit rester au moins un administrateur actif."}, status=400)
+        journaliser(
+            "suppression_compte_personnel", f"Compte {cible.email} ({cible.role}) supprime",
+            request.user, request=request,
+        )
         cible.delete()
         return Response(status=204)
 
@@ -324,7 +338,7 @@ class AdminReactiverClientView(APIView):
         client.date_suspension = None
         client.motif_suspension = None
         client.save()
-        journaliser("reactivation_client", f"Client {client.email} reactive", request.user)
+        journaliser("reactivation_client", f"Client {client.email} reactive", request.user, request=request)
         return Response(UtilisateurSerializer(client).data)
 
 

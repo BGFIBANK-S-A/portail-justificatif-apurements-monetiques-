@@ -86,12 +86,15 @@ def jours_restants_justification(dossier):
 
 
 def verifier_delais_dossiers():
-    """A executer periodiquement (celery beat / cron) : applique les
-    echeances reglementaires (mise en demeure a J+30, suspension a J+38)."""
+    """A executer periodiquement (cron, via `manage.py verifier_echeances_beac`) :
+    applique les echeances reglementaires (mise en demeure a J+30, suspension a
+    J+38), notifie le client par email et journalise chaque evenement."""
     from apurement.models import Dossier  # import tardif pour eviter les cycles
+    from apurement.services.journal import journaliser
+    from apurement.services.notifications import envoyer_email
 
     maintenant = _naif(datetime.now())
-    resume = {"mises_en_demeure": [], "suspensions": []}
+    resume = {"mises_en_demeure": [], "suspensions": [], "erreurs_notification": []}
 
     for dossier in Dossier.objects.exclude(statut__in=("valide", "refuse")):
         ref = _date_reference_delai(dossier)
@@ -101,7 +104,10 @@ def verifier_delais_dossiers():
         if not dossier.date_mise_en_demeure:
             echeance_justification = ref + timedelta(days=DELAI_JUSTIFICATION_JOURS)
             if maintenant >= echeance_justification:
-                dossier.date_mise_en_demeure = echeance_justification
+                dossier.date_mise_en_demeure = (
+                    echeance_justification if timezone.is_aware(echeance_justification)
+                    else timezone.make_aware(echeance_justification)
+                )
                 dossier.commentaire_admin = (
                     "Mise en demeure automatique (delai de justification de 30 jours depasse). "
                     f"Documents attendus sous {DELAI_MISE_EN_DEMEURE_JOURS} jours, faute de quoi vos "
@@ -109,11 +115,25 @@ def verifier_delais_dossiers():
                     "BEAC n 004/GR/2022."
                 )
                 dossier.save()
+                try:
+                    envoyer_email(
+                        dossier.client.email,
+                        "Mise en demeure - Justificatifs requis",
+                        f"Bonjour {dossier.client.prenom},\n\n{dossier.commentaire_admin}\n\n"
+                        f"Reference du dossier : {dossier.reference}\n\nCordialement,\nBGFIBank Gabon",
+                    )
+                except Exception as e:
+                    resume["erreurs_notification"].append(f"{dossier.client.email} (mise en demeure) : {e}")
+                    journaliser("erreur_notification", f"Echec envoi mise en demeure a {dossier.client.email} : {e}")
+                journaliser(
+                    "mise_en_demeure_automatique", f"Dossier {dossier.reference} : mise en demeure (delai depasse)",
+                    details={"dossier": dossier.reference, "client": dossier.client.email},
+                )
                 resume["mises_en_demeure"].append(dossier.reference)
                 continue
 
         if dossier.date_mise_en_demeure:
-            echeance_suspension = dossier.date_mise_en_demeure + timedelta(days=DELAI_MISE_EN_DEMEURE_JOURS)
+            echeance_suspension = _naif(dossier.date_mise_en_demeure) + timedelta(days=DELAI_MISE_EN_DEMEURE_JOURS)
             if maintenant >= echeance_suspension and not dossier.client.suspendu:
                 client = dossier.client
                 client.suspendu = True
@@ -123,6 +143,20 @@ def verifier_delais_dossiers():
                     f"dans le delai de {DELAI_MISE_EN_DEMEURE_JOURS} jours suivant la mise en demeure."
                 )
                 client.save()
+                try:
+                    envoyer_email(
+                        client.email,
+                        "Suspension de vos instruments de paiement",
+                        f"Bonjour {client.prenom},\n\n{client.motif_suspension}\n\n"
+                        "Contactez votre agence pour regulariser votre situation.\n\nCordialement,\nBGFIBank Gabon",
+                    )
+                except Exception as e:
+                    resume["erreurs_notification"].append(f"{client.email} (suspension) : {e}")
+                    journaliser("erreur_notification", f"Echec envoi suspension a {client.email} : {e}")
+                journaliser(
+                    "suspension_automatique", f"Dossier {dossier.reference} : compte {client.email} suspendu",
+                    details={"dossier": dossier.reference, "client": client.email},
+                )
                 resume["suspensions"].append(client.email)
 
     return resume
